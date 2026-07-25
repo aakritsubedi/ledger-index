@@ -26,6 +26,30 @@ MIGRATIONS = [
         "sql": """
             ALTER TABLE documents ADD COLUMN bank_profile_json TEXT
         """
+    },
+    {
+        "version": 3,
+        "name": "create_upload_batches",
+        "sql": """
+            CREATE TABLE upload_batches (
+                id TEXT PRIMARY KEY,
+                status TEXT NOT NULL DEFAULT 'processing',
+                total_documents INTEGER NOT NULL DEFAULT 0,
+                result_json TEXT,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """
+    },
+    {
+        "version": 4,
+        "name": "add_document_results",
+        "statements": [
+            "ALTER TABLE documents ADD COLUMN metadata_json TEXT",
+            "ALTER TABLE documents ADD COLUMN transactions_json TEXT",
+            "ALTER TABLE documents ADD COLUMN weekly_index_json TEXT",
+            "ALTER TABLE documents ADD COLUMN processing_error TEXT"
+        ]
     }
 ]
 
@@ -55,7 +79,7 @@ def run_migrations():
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS schema_migrations (
                 version INTEGER PRIMARY KEY,
-                name TEXT
+                name TEXT,
                 applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
         """)
@@ -74,7 +98,9 @@ def run_migrations():
                 print(f"Applying migration v{migration['version']}: {migration['name']}")
                 try:
                     # Execute the schema change
-                    cursor.execute(migration["sql"])
+                    for statement in migration.get("statements", [migration.get("sql")]):
+                        if statement:
+                            cursor.execute(statement)
 
                     # Record that this migration was applied successfully
                     cursor.execute(

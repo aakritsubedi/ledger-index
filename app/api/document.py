@@ -4,7 +4,12 @@ from pathlib import Path
 from typing import List
 from fastapi import APIRouter, UploadFile, File, BackgroundTasks, HTTPException
 
-from app.models.documents import insert_document
+from app.models.documents import (
+    get_batch,
+    get_batch_result,
+    insert_batch,
+    insert_document,
+)
 from app.core.tasks.process_pdf import process_pdf_batch
 
 router = APIRouter()
@@ -30,7 +35,7 @@ async def upload_docs(
     processed_file_count = 0
     for file in files:
         # Only accept PDfs
-        if not file.filename.lower().endswith(".pdf"):
+        if not file.filename or not file.filename.lower().endswith(".pdf"):
             continue
 
         # Create a safe, unique filename to prevent collisions
@@ -65,6 +70,8 @@ async def upload_docs(
             detail="No valid PDF file found"
         )
 
+    insert_batch(batch_id, processed_file_count)
+
     # Pass the batch_id to background task 
     background_tasks.add_task(
         process_pdf_batch,
@@ -81,3 +88,21 @@ async def upload_docs(
             "saved_file_info": save_file_info
         }
     }
+
+
+@router.get("/batches/{batch_id}")
+def batch_status(batch_id: str):
+    batch = get_batch(batch_id)
+    if batch is None:
+        raise HTTPException(status_code=404, detail="Batch not found")
+    return {"status": "OK", "data": batch}
+
+
+@router.get("/batches/{batch_id}/result")
+def batch_result(batch_id: str):
+    batch, result = get_batch_result(batch_id)
+    if batch is None:
+        raise HTTPException(status_code=404, detail="Batch not found")
+    if result is None:
+        raise HTTPException(status_code=409, detail="Batch result is not ready")
+    return {"status": "OK", "data": result}

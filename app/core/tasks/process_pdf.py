@@ -1,13 +1,17 @@
-import time
 from pathlib import Path
 
 from app.models.documents import (
+    get_batch_documents,
     get_pending_documents,
     save_bank_profile,
+    save_batch_result,
+    save_document_error,
+    save_document_result,
     update_document_status,
 )
+from app.core.aggregator import build_batch_result
 from app.core.pdfs import to_markdown, write_markdown, cleanup_markdown, translate_to_universal_schema
-from app.core.indexer import extract_logical_sections
+from app.core.indexer import group_by_week
 from app.core.profiler import generate_bank_profile
 
 # Ensure the local output directory exists
@@ -58,35 +62,23 @@ def process_pdf_batch(batch_id: str):
                 bank_profile=bank_profile
             )
 
-            print({
-                "name": "JSON",
-                "data": translated_schema
-            })
-
-            # 2. Extract logical sections based on structure
-            """
-            This phase happens once per document when it is uploaded.
-            - Header Parsing: Your Python script reads the Markdown string and uses the headers (#, ##) to split the document into a tree of distinct sections (nodes).
-            - Node Creation: Every section gets a unique ID (e.g., node_4a91).
-            - Summary Generation: A fast, cheap LLM (like gpt-4o-mini) reads each section and generates a 1-sentence summary.
-            - Tree Persistence: The document is saved to disk as a JSON object containing the node_id, title, summary, and the full content.
-            """
-            raw_nodes = extract_logical_sections(
-                md_text=markdown
+            # 5. Preparing PageIndex
+            # 5a. Parse the raw dates: Date Normalization and group by date
+            weekly_data = group_by_week(
+                data_rows=translated_schema
             )
 
-            # 3. Generate summaries to build the navigable TOC
-            # indexed_nodes = enrich_nodes_with_metadata(raw_node=raw_nodes)
-
-
-            
-            # --- SKELETON: RAG PIPELINE GOES HERE ---
-            # 1. convert_pdf_to_markdown(file_path)
-            # 2. chunk_markdown(...)
-            # 3. index_and_save(...)
-            
-            # Simulating heavy work for now
-            time.sleep(2) 
+            metadata = {
+                "account_holder": bank_profile.account_holder,
+                "account_number": bank_profile.account_number,
+                "bank_name": bank_profile.bank_name,
+                "currency": bank_profile.currency,
+                "statement_from": bank_profile.statement_from,
+                "statement_to": bank_profile.statement_to,
+                "opening_balance": bank_profile.opening_balance,
+                "closing_balance": bank_profile.closing_balance,
+            }
+            save_document_result(doc_id, metadata, translated_schema, weekly_data)
             
             # Mark as completed
             update_document_status(doc_id, 'completed')
@@ -94,6 +86,18 @@ def process_pdf_batch(batch_id: str):
             
         except Exception as e:
             print(f"Error processing {doc_id}: {e}")
-            update_document_status(doc_id, 'failed')
+            save_document_error(doc_id, str(e))
+
+    documents = get_batch_documents(batch_id)
+    completed = sum(item["status"] == "completed" for item in documents)
+    failed = sum(item["status"] == "failed" for item in documents)
+    if completed and failed:
+        batch_status = "partially_completed"
+    elif completed:
+        batch_status = "completed"
+    else:
+        batch_status = "failed"
+    batch_result = build_batch_result(batch_id, documents, batch_status)
+    save_batch_result(batch_id, batch_status, batch_result)
             
     print(f"Batch {batch_id} complete.")

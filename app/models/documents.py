@@ -1,4 +1,5 @@
 import uuid
+import json
 from typing import Optional
 
 from app.core.profiler import BankProfile
@@ -24,6 +25,15 @@ def insert_document(batch_id: str, filename: str, file_path: str) -> str:
 
     return doc_id
 
+
+def insert_batch(batch_id: str, total_documents: int) -> None:
+    with get_db() as conn:
+        conn.execute(
+            "INSERT INTO upload_batches (id, status, total_documents) VALUES (?, ?, ?)",
+            (batch_id, "processing", total_documents),
+        )
+        conn.commit()
+
 def get_pending_documents(batch_id: str) -> list:
     """Returns a list of tuples (id, file_path) for pending docs."""
     with get_db() as conn:
@@ -40,6 +50,19 @@ def update_document_status(doc_id: str, status: str):
     with get_db() as conn:
         cursor = conn.cursor()
         cursor.execute('UPDATE documents SET status = ? WHERE id = ?', (status, doc_id))
+        conn.commit()
+
+
+def save_document_error(doc_id: str, error: str) -> None:
+    with get_db() as conn:
+        conn.execute(
+            """
+            UPDATE documents
+            SET status = 'failed', processing_error = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+            """,
+            (error, doc_id),
+        )
         conn.commit()
 
 
@@ -75,3 +98,105 @@ def get_bank_profile(doc_id: str) -> Optional[BankProfile]:
     if not row["bank_profile_json"]:
         return None
     return BankProfile.model_validate_json(row["bank_profile_json"])
+
+
+def save_document_result(
+    doc_id: str, metadata: dict, transactions: list[dict], weekly_index: dict
+) -> None:
+    with get_db() as conn:
+        cursor = conn.execute(
+            """
+            UPDATE documents
+            SET metadata_json = ?, transactions_json = ?, weekly_index_json = ?,
+                processing_error = NULL, updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+            """,
+            (
+                json.dumps(metadata),
+                json.dumps(transactions),
+                json.dumps(weekly_index),
+                doc_id,
+            ),
+        )
+        if cursor.rowcount != 1:
+            raise ValueError(f"Document not found: {doc_id}")
+        conn.commit()
+
+
+def _loads(value: Optional[str], default):
+    return json.loads(value) if value else default
+
+
+def get_batch_documents(batch_id: str) -> list[dict]:
+    with get_db() as conn:
+        rows = conn.execute(
+            """
+            SELECT id, filename, status, metadata_json, transactions_json,
+                   weekly_index_json, processing_error
+            FROM documents WHERE upload_batch_id = ? ORDER BY created_at, id
+            """,
+            (batch_id,),
+        ).fetchall()
+    return [
+        {
+            "id": row["id"],
+            "filename": row["filename"],
+            "status": row["status"].lower(),
+            "metadata": _loads(row["metadata_json"], {}),
+            "transactions": _loads(row["transactions_json"], []),
+            "weekly_index": _loads(row["weekly_index_json"], {}),
+            "error": row["processing_error"],
+        }
+        for row in rows
+    ]
+
+
+def save_batch_result(batch_id: str, status: str, result: dict) -> None:
+    with get_db() as conn:
+        cursor = conn.execute(
+            """
+            UPDATE upload_batches
+            SET status = ?, result_json = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+            """,
+            (status, json.dumps(result), batch_id),
+        )
+        if cursor.rowcount != 1:
+            raise ValueError(f"Batch not found: {batch_id}")
+        conn.commit()
+
+
+def get_batch(batch_id: str) -> Optional[dict]:
+    with get_db() as conn:
+        batch = conn.execute(
+            "SELECT * FROM upload_batches WHERE id = ?", (batch_id,)
+        ).fetchone()
+    if batch is None:
+        return None
+    documents = get_batch_documents(batch_id)
+    counts = {"pending": 0, "processing": 0, "completed": 0, "failed": 0}
+    for document in documents:
+        counts[document["status"]] = counts.get(document["status"], 0) + 1
+    return {
+        "batch_id": batch["id"],
+        "status": batch["status"],
+        "total_documents": batch["total_documents"],
+        "document_counts": counts,
+        "failures": [
+            {"document_id": item["id"], "filename": item["filename"], "error": item["error"]}
+            for item in documents
+            if item["status"] == "failed"
+        ],
+        "created_at": batch["created_at"],
+        "updated_at": batch["updated_at"],
+    }
+
+
+def get_batch_result(batch_id: str) -> tuple[Optional[dict], Optional[dict]]:
+    with get_db() as conn:
+        batch = conn.execute(
+            "SELECT * FROM upload_batches WHERE id = ?", (batch_id,)
+        ).fetchone()
+    if batch is None:
+        return None, None
+    return dict(batch), _loads(batch["result_json"], None)
