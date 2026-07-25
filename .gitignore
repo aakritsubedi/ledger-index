@@ -8,3 +8,10 @@ wheels/
 
 # Virtual environments
 .venv
+
+# Local uploads
+local_uploads/
+
+# Database
+*.db
+*.db-*

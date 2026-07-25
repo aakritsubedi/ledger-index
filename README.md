@@ -68,3 +68,14 @@ INFO:     Application startup complete.
   }
 }
 ```
+
+## Setup Document handling endpoints
+
+For this project, I am saving data to a SQLite database for simplicity. In app/db.py, write a simple connector and a migration runner. Hook this into main.py so pending migrations run when the app loads.
+
+All document-specific database interactions should be managed separately in the models directory. Create dedicated functions for tasks such as fetching the list of documents, adding documents, and related operations.
+
+Then create a document endpoint that allows users to upload PDFs, save them in a local directory, and maintain a record in the database. This offloads the heavy processing to background tasks.
+
+The background tasks are supposed to read the list of all pending documents and process them through the following steps.
+
