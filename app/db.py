@@ -19,6 +19,13 @@ MIGRATIONS = [
                 updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
         """
+    },
+    {
+        "version": 2,
+        "name": "add_bank_profile_to_documents",
+        "sql": """
+            ALTER TABLE documents ADD COLUMN bank_profile_json TEXT
+        """
     }
 ]
 

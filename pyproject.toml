@@ -5,5 +5,9 @@ description = "Add your description here"
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
+    "dotenv>=0.9.9",
     "fastapi[standard]>=0.140.0",
+    "openai>=2.48.0",
+    "pymupdf4llm>=1.28.0",
+    "python-dotenv>=1.2.2",
 ]

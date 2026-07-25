@@ -1,4 +1,7 @@
 import uuid
+from typing import Optional
+
+from app.core.profiler import BankProfile
 
 from app.db import get_db
 
@@ -26,11 +29,11 @@ def get_pending_documents(batch_id: str) -> list:
     with get_db() as conn:
         cursor = conn.cursor()
         cursor.execute(
-            'SELECT id, file_path FROM documents WHERE upload_batch_id = ? AND status = ?', 
+            'SELECT id, file_path, filename FROM documents WHERE upload_batch_id = ? AND status = ?', 
             (batch_id, 'PENDING')
         )
 
-        return [(row["id"], row["file_path"]) for row in cursor.fetchall()]
+        return [(row["id"], row["file_path"], row["filename"]) for row in cursor.fetchall()]
         
 def update_document_status(doc_id: str, status: str):
     """Updates the status of a specific document."""
@@ -38,4 +41,37 @@ def update_document_status(doc_id: str, status: str):
         cursor = conn.cursor()
         cursor.execute('UPDATE documents SET status = ? WHERE id = ?', (status, doc_id))
         conn.commit()
-    
+
+
+def save_bank_profile(doc_id: str, profile: BankProfile) -> None:
+    """Persist a document's complete bank profile as JSON."""
+    with get_db() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            UPDATE documents
+            SET bank_profile_json = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+            """,
+            (profile.model_dump_json(), doc_id),
+        )
+        if cursor.rowcount != 1:
+            raise ValueError(f"Document not found: {doc_id}")
+        conn.commit()
+
+
+def get_bank_profile(doc_id: str) -> Optional[BankProfile]:
+    """Load a document's bank profile, or return None if it has none yet."""
+    with get_db() as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT bank_profile_json FROM documents WHERE id = ?",
+            (doc_id,),
+        )
+        row = cursor.fetchone()
+
+    if row is None:
+        raise ValueError(f"Document not found: {doc_id}")
+    if not row["bank_profile_json"]:
+        return None
+    return BankProfile.model_validate_json(row["bank_profile_json"])
