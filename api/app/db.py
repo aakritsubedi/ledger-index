@@ -50,6 +50,30 @@ MIGRATIONS = [
             "ALTER TABLE documents ADD COLUMN weekly_index_json TEXT",
             "ALTER TABLE documents ADD COLUMN processing_error TEXT"
         ]
+    },
+    {
+        "version": 5,
+        "name": "create_conversation_messages",
+        "sql": """
+            CREATE TABLE conversation_messages (
+                id TEXT PRIMARY KEY,
+                batch_id TEXT NOT NULL,
+                request_id TEXT NOT NULL,
+                role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+                content TEXT NOT NULL,
+                metadata_json TEXT,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                FOREIGN KEY (batch_id) REFERENCES upload_batches(id)
+            )
+        """
+    },
+    {
+        "version": 6,
+        "name": "index_conversation_messages",
+        "statements": [
+            "CREATE INDEX idx_conversation_messages_batch_created ON conversation_messages(batch_id, created_at, id)",
+            "CREATE UNIQUE INDEX idx_conversation_messages_request_role ON conversation_messages(batch_id, request_id, role)"
+        ]
     }
 ]
 

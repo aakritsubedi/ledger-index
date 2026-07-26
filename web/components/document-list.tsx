@@ -9,7 +9,7 @@ export interface Document {
   batchId?: string
   status?: 'uploading' | 'processing' | 'ready' | 'error'
   error?: string
-  result?: unknown
+  result?: import('@/components/account-details').BatchResult
 }
 
 interface DocumentListProps {

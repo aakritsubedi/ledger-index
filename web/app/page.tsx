@@ -12,6 +12,7 @@ import {
 import { UploadArea } from '@/components/upload-area'
 import { ChatInterface } from '@/components/chat-interface'
 import { DocumentList, type Document } from '@/components/document-list'
+import type { BatchResult } from '@/components/account-details'
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:8000/api/v1'
 
@@ -62,7 +63,8 @@ export default function Page() {
     try {
       const response = await fetch(`${API_BASE_URL}/batches/${batchId}/result`)
       if (!response.ok) throw new Error(`Result request failed with ${response.status}`)
-      const result = await response.json()
+      const payload = await response.json()
+      const result = (payload?.data && typeof payload.data === 'object' ? payload.data : payload) as BatchResult
       setDocuments(previous => previous.map(document =>
         document.id === documentId ? { ...document, status: 'ready', result } : document
       ))
@@ -202,7 +204,7 @@ export default function Page() {
           />
         )}
 
-        <aside className={`fixed inset-y-0 left-0 z-40 flex w-[286px] flex-col border-r border-border bg-sidebar transition-transform duration-200 lg:static lg:translate-x-0 ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}>
+        <aside className={`fixed inset-y-0 left-0 z-40 flex w-[316px] flex-col border-r border-border bg-sidebar transition-transform duration-200 lg:static lg:translate-x-0 ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}>
           <div className="flex h-16 items-center justify-between px-4">
             <button
               onClick={() => setSelectedDoc(null)}
@@ -236,12 +238,12 @@ export default function Page() {
             </button>
           </div>
 
-          <div className="flex min-h-0 flex-1 flex-col px-3">
+          <div className="min-h-0 flex-1 overflow-y-auto px-3">
             <div className="flex items-center justify-between px-2 py-2">
               <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">Documents</p>
               <span className="text-[11px] tabular-nums text-muted-foreground">{documents.length}</span>
             </div>
-            <div className="min-h-0 flex-1 overflow-y-auto pb-4">
+            <div className="pb-4">
               {documents.length ? (
                 <DocumentList
                   documents={documents}
@@ -292,6 +294,7 @@ export default function Page() {
               documentName={selectedDocument.name}
               status={selectedDocument.status || 'processing'}
               errorMessage={selectedDocument.error}
+              result={selectedDocument.result}
             />
           ) : (
             <div className="min-h-0 flex-1 overflow-y-auto">

@@ -241,3 +241,79 @@ def get_batch_result(batch_id: str) -> tuple[Optional[dict], Optional[dict]]:
     if batch is None:
         return None, None
     return dict(batch), _loads(batch["result_json"], None)
+
+
+def save_conversation_message(
+    batch_id: str,
+    request_id: str,
+    role: str,
+    content: str,
+    metadata: Optional[dict] = None,
+) -> dict:
+    """Persist one side of a batch conversation idempotently."""
+    if role not in {"user", "assistant"}:
+        raise ValueError(f"Unsupported conversation role: {role}")
+
+    message_id = str(uuid.uuid4())
+    with get_db() as conn:
+        conn.execute(
+            """
+            INSERT INTO conversation_messages
+                (id, batch_id, request_id, role, content, metadata_json)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(batch_id, request_id, role) DO UPDATE SET
+                content = excluded.content,
+                metadata_json = excluded.metadata_json
+            """,
+            (
+                message_id,
+                batch_id,
+                request_id,
+                role,
+                content,
+                json.dumps(metadata) if metadata is not None else None,
+            ),
+        )
+        row = conn.execute(
+            """
+            SELECT id, batch_id, request_id, role, content, metadata_json, created_at
+            FROM conversation_messages
+            WHERE batch_id = ? AND request_id = ? AND role = ?
+            """,
+            (batch_id, request_id, role),
+        ).fetchone()
+        conn.commit()
+    return {
+        "id": row["id"],
+        "batch_id": row["batch_id"],
+        "request_id": row["request_id"],
+        "role": row["role"],
+        "content": row["content"],
+        "metadata": _loads(row["metadata_json"], None),
+        "created_at": row["created_at"],
+    }
+
+
+def get_conversation_messages(batch_id: str) -> list[dict]:
+    with get_db() as conn:
+        rows = conn.execute(
+            """
+            SELECT id, batch_id, request_id, role, content, metadata_json, created_at
+            FROM conversation_messages
+            WHERE batch_id = ?
+            ORDER BY created_at, rowid
+            """,
+            (batch_id,),
+        ).fetchall()
+    return [
+        {
+            "id": row["id"],
+            "batch_id": row["batch_id"],
+            "request_id": row["request_id"],
+            "role": row["role"],
+            "content": row["content"],
+            "metadata": _loads(row["metadata_json"], None),
+            "created_at": row["created_at"],
+        }
+        for row in rows
+    ]

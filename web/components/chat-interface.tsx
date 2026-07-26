@@ -3,6 +3,7 @@
 import { useState, useRef, useLayoutEffect, useEffect } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
+import { AccountDetails, type BatchResult } from '@/components/account-details'
 import {
   AlertCircle,
   Check,
@@ -40,6 +41,7 @@ interface ChatInterfaceProps {
   documentName: string
   status: 'uploading' | 'processing' | 'ready' | 'error'
   errorMessage?: string
+  result?: BatchResult
 }
 
 type RenderItem =
@@ -259,10 +261,12 @@ export function ChatInterface({
   documentName,
   status,
   errorMessage,
+  result,
 }: ChatInterfaceProps) {
   const [messages, setMessages] = useState<Message[]>([])
   const [input, setInput] = useState('')
   const [isLoading, setIsLoading] = useState(false)
+  const [isHistoryLoading, setIsHistoryLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [isConnected, setIsConnected] = useState(false)
   const messagesEndRef = useRef<HTMLDivElement>(null)
@@ -282,12 +286,18 @@ export function ChatInterface({
 
   useEffect(() => {
     if (!batchId || status !== 'ready') {
+      setMessages([])
       setIsConnected(false)
       setError(null)
       return
     }
 
+    let cancelled = false
+    setMessages([])
+    setIsHistoryLoading(true)
+
     const connectWebSocket = () => {
+      if (cancelled) return
       try {
         const baseUrl = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:8000/api/v1'
         const wsBaseUrl = baseUrl.replace(/^http/, 'ws')
@@ -375,11 +385,40 @@ export function ChatInterface({
       }
     }
 
-    connectWebSocket()
+    const loadConversation = async () => {
+      const baseUrl = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:8000/api/v1'
+      try {
+        const response = await fetch(`${baseUrl}/batches/${batchId}/messages`)
+        if (!response.ok) throw new Error(`History request failed with ${response.status}`)
+        const payload = await response.json()
+        const history = payload?.data?.messages
+        if (!cancelled && Array.isArray(history)) {
+          setMessages(history.map((message: Record<string, unknown>) => ({
+            id: String(message.id),
+            role: message.role === 'assistant' ? 'assistant' : 'user',
+            type: message.role === 'assistant' ? 'answer' : undefined,
+            content: String(message.content || ''),
+            timestamp: new Date(String(message.created_at || Date.now())),
+          })))
+        }
+      } catch (historyError) {
+        console.error('Failed to load conversation history:', historyError)
+        if (!cancelled) setError('Conversation history could not be loaded. You can still continue chatting.')
+      } finally {
+        if (!cancelled) {
+          setIsHistoryLoading(false)
+          connectWebSocket()
+        }
+      }
+    }
+
+    void loadConversation()
 
     return () => {
+      cancelled = true
       if (wsRef.current) {
         wsRef.current.close()
+        wsRef.current = null
       }
     }
   }, [batchId, status])
@@ -403,6 +442,7 @@ export function ChatInterface({
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
       wsRef.current.send(
         JSON.stringify({
+          request_id: userMessage.id,
           query: userMessage.content,
         })
       )
@@ -422,9 +462,15 @@ export function ChatInterface({
   const hasTrailingActivity = renderItems.at(-1)?.kind === 'activity'
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-background">
+    <div className="flex min-h-0 flex-1 bg-background">
+      <div className="flex min-w-0 flex-1 flex-col">
       <div ref={messagesContainerRef} className="min-h-0 flex-1 overflow-y-auto">
-        {messages.length === 0 ? (
+        {isHistoryLoading ? (
+          <div className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground">
+            <Loader2 className="size-4 animate-spin" />
+            Loading conversation…
+          </div>
+        ) : messages.length === 0 ? (
           <div className="mx-auto flex h-full w-full max-w-3xl items-center px-5 py-10 sm:px-8">
             <div className="w-full">
               <span className="mb-5 grid size-11 place-items-center rounded-xl border border-border bg-muted/50 shadow-xs">
@@ -568,6 +614,8 @@ export function ChatInterface({
           Answers are generated from your document. Verify important financial details.
         </p>
       </div>
+      </div>
+      <AccountDetails result={result} />
     </div>
   )
 }

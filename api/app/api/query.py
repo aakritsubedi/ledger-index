@@ -2,7 +2,7 @@ import asyncio
 import json
 import uuid
 
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 
 from app.core.query import (
     build_tree_structure,
@@ -15,10 +15,22 @@ from app.core.query import (
     retrieve_knowledge,
     scope_from_intent,
 )
-from app.models.documents import get_batch_result
+from app.models.documents import (
+    get_batch_result,
+    get_conversation_messages,
+    save_conversation_message,
+)
 
 
 router = APIRouter()
+
+
+@router.get("/batches/{batch_id}/messages")
+def batch_messages(batch_id: str):
+    batch, _ = get_batch_result(batch_id)
+    if batch is None:
+        raise HTTPException(status_code=404, detail="Batch not found")
+    return {"status": "OK", "data": {"messages": get_conversation_messages(batch_id)}}
 
 
 async def _event(websocket: WebSocket, event_type: str, request_id: str, **payload) -> None:
@@ -74,6 +86,7 @@ async def query_batch(websocket: WebSocket, batch_id: str):
                 await _event(websocket, "error", request_id, code="invalid_query", message="query is required")
                 continue
 
+            save_conversation_message(batch_id, request_id, "user", question)
             await _event(websocket, "query.accepted", request_id, query=question)
             try:
                 await _event(websocket, "step.started", request_id, stage="intent_identification", message="Understanding retrieval intent")
@@ -164,17 +177,27 @@ async def query_batch(websocket: WebSocket, batch_id: str):
                         stage="answer_generation",
                         message="Language model unavailable; using deterministic computed answer",
                     )
+                answer_metadata = {
+                    "computed": facts,
+                    "sources": {
+                        "account_ids": [account["account_id"] for account in accounts],
+                        "weeks": source_weeks,
+                        "transaction_count": len(knowledge["transactions"]),
+                    },
+                }
+                save_conversation_message(
+                    batch_id,
+                    request_id,
+                    "assistant",
+                    answer,
+                    answer_metadata,
+                )
                 await _event(
                     websocket,
                     "answer",
                     request_id,
                     answer=answer,
-                    computed=facts,
-                    sources={
-                        "account_ids": [account["account_id"] for account in accounts],
-                        "weeks": source_weeks,
-                        "transaction_count": len(knowledge["transactions"]),
-                    },
+                    **answer_metadata,
                 )
             except Exception:
                 await _event(websocket, "error", request_id, code="query_failed", message="Unable to process query")

@@ -42,13 +42,6 @@ def _date(value: Any) -> str | None:
     return normalize_transaction_date(value)
 
 
-def _mask_account_number(value: str | None) -> str | None:
-    if not value:
-        return None
-    compact = re.sub(r"\s+", "", value)
-    return f"••••{compact[-4:]}" if len(compact) > 4 else f"••••{compact}"
-
-
 def _account_identity(document: dict) -> tuple[str, str]:
     metadata = document.get("metadata") or {}
     bank = _normalized_bank(metadata.get("bank_name"))
@@ -183,7 +176,9 @@ def build_batch_result(batch_id: str, documents: list[dict], status: str) -> dic
         account = {
             "account_id": account_id,
             "name": metadata.get("account_holder"),
-            "account_number": _mask_account_number(metadata.get("account_number")),
+            # Keep the canonical value in the batch result. The web client owns
+            # optional presentation masking so toggling it never mutates data.
+            "account_number": metadata.get("account_number"),
             "bank_name": metadata.get("bank_name"),
             "currency": None if currency == "UNKNOWN" else currency,
             "statement_period": {"from": period_from, "to": period_to},
