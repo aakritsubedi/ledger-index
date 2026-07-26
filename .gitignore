@@ -3,3 +3,8 @@
 .idea/
 .vscode/
 .pnpm-store/
+
+# Local environment files may contain credentials
+.env
+.env.*
+!.env.example
