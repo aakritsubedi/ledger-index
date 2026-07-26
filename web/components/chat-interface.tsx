@@ -6,14 +6,24 @@ import remarkGfm from 'remark-gfm'
 import { AccountDetails, type BatchResult } from '@/components/account-details'
 import {
   AlertCircle,
+  BrainCircuit,
+  CalendarClock,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
   CircleDashed,
+  Calculator,
   Database,
+  Eraser,
+  FileCheck2,
+  FileInput,
   FileSearch,
+  GitBranch,
+  HardDrive,
   Loader2,
+  Rows3,
+  Save,
   Send,
   Sparkles,
 } from 'lucide-react'
@@ -42,6 +52,7 @@ interface ChatInterfaceProps {
   status: 'uploading' | 'processing' | 'ready' | 'error'
   errorMessage?: string
   result?: BatchResult
+  fileNames?: string[]
 }
 
 type RenderItem =
@@ -51,6 +62,64 @@ type RenderItem =
 const STEP_TYPE_PATTERN = /step|status|progress|tool|search|retriev|analy|reason|query|source|context/
 const COMPLETE_PATTERN = /complete|completed|done|success|finished|end/
 const ERROR_PATTERN = /error|failed|failure/
+
+const PDF_PROCESSING_STEPS = [
+  {
+    title: 'Saving PDF locally',
+    detail: 'Writing the uploaded source file into the batch workspace.',
+    icon: HardDrive,
+  },
+  {
+    title: 'Saving batch entry',
+    detail: 'Registering the batch and document record in the database.',
+    icon: Database,
+  },
+  {
+    title: 'Converting PDF to Markdown',
+    detail: 'Creating a machine-readable representation of the statement.',
+    icon: FileInput,
+  },
+  {
+    title: 'Extracting statement metadata',
+    detail: 'Using AI to identify the bank, account, period, balances, headers, mappings, header, and footer.',
+    icon: BrainCircuit,
+  },
+  {
+    title: 'Cleaning extracted Markdown',
+    detail: 'Removing repeated table headers and known statement header and footer content.',
+    icon: Eraser,
+  },
+  {
+    title: 'Translating to universal schema',
+    detail: 'Mapping bank-specific columns into consistent transaction fields.',
+    icon: Rows3,
+  },
+  {
+    title: 'Normalizing transaction dates',
+    detail: 'Resolving statement-specific date formats into normalized dates.',
+    icon: CalendarClock,
+  },
+  {
+    title: 'Saving transactions',
+    detail: 'Persisting the normalized transaction ledger for this document.',
+    icon: Save,
+  },
+  {
+    title: 'Building weekly index nodes',
+    detail: 'Grouping transactions into searchable weekly knowledge nodes.',
+    icon: GitBranch,
+  },
+  {
+    title: 'Computing inflow and outflow',
+    detail: 'Pre-computing deterministic totals and transaction counts.',
+    icon: Calculator,
+  },
+  {
+    title: 'Saving final document result',
+    detail: 'Committing metadata, transactions, indexes, and batch summaries.',
+    icon: FileCheck2,
+  },
+] as const
 
 function nextMessageId() {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`
@@ -256,12 +325,104 @@ function AgentActivity({ steps, isActive }: { steps: Message[]; isActive: boolea
   )
 }
 
+function ProcessingPipeline({ fileNames }: { fileNames?: string[] }) {
+  const files = fileNames?.length ? fileNames : ['Bank statement.pdf']
+  const totalStages = files.length * PDF_PROCESSING_STEPS.length
+  const [cursor, setCursor] = useState(0)
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setCursor(current => Math.min(current + 1, totalStages - 1))
+    }, 1050)
+    return () => window.clearInterval(timer)
+  }, [totalStages])
+
+  const activeFileIndex = Math.min(
+    Math.floor(cursor / PDF_PROCESSING_STEPS.length),
+    files.length - 1,
+  )
+  const activeStepIndex = cursor % PDF_PROCESSING_STEPS.length
+  const progress = Math.min(96, Math.round(((cursor + 0.4) / totalStages) * 100))
+
+  return (
+    <div className="mx-auto flex min-h-full w-full max-w-3xl items-center px-5 py-8 sm:px-8">
+      <div className="w-full">
+        <div className="flex items-start justify-between gap-6">
+          <div>
+            <div className="flex items-center gap-2 text-[11px] font-medium uppercase tracking-[0.13em] text-muted-foreground">
+              <CircleDashed className="size-3.5 animate-spin text-foreground" />
+              Live processing
+            </div>
+            <h2 className="mt-3 text-2xl font-semibold tracking-[-0.025em] sm:text-3xl">
+              Preparing your statement{files.length === 1 ? '' : 's'}
+            </h2>
+            <p className="mt-2 text-sm leading-6 text-muted-foreground">
+              The agent is converting {files.length === 1 ? 'this file' : `${files.length} files`} into a verified, searchable ledger.
+            </p>
+          </div>
+          <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">{progress}%</span>
+        </div>
+
+        <div className="mt-5 h-px overflow-hidden bg-border">
+          <div className="h-full bg-foreground transition-[width] duration-700 ease-out" style={{ width: `${progress}%` }} />
+        </div>
+
+        <div className="mt-5 flex flex-wrap gap-x-4 gap-y-2 border-b border-border/70 pb-4">
+          {files.map((file, index) => {
+            const complete = index < activeFileIndex
+            const active = index === activeFileIndex
+            return (
+              <span key={`${file}-${index}`} className={`flex min-w-0 items-center gap-1.5 text-[11px] ${active ? 'text-foreground' : 'text-muted-foreground'}`}>
+                {complete ? <CheckCircle2 className="size-3.5 text-emerald-700" /> : active ? <CircleDashed className="size-3.5 animate-spin" /> : <span className="size-1.5 rounded-full bg-border" />}
+                <span className="max-w-44 truncate">{file.replace(/\.pdf$/i, '')}</span>
+              </span>
+            )
+          })}
+        </div>
+
+        <div className="mt-5">
+          <p className="mb-4 flex items-center gap-2 text-xs font-medium">
+            <FileSearch className="size-3.5 text-muted-foreground" />
+            {files[activeFileIndex]}
+          </p>
+          <div>
+            {PDF_PROCESSING_STEPS.map((step, index) => {
+              const complete = index < activeStepIndex
+              const active = index === activeStepIndex
+              const StepIcon = step.icon
+              return (
+                <div key={step.title} className="relative flex gap-3 pb-3 last:pb-0">
+                  {index < PDF_PROCESSING_STEPS.length - 1 && (
+                    <span className={`absolute bottom-0 left-[9px] top-5 w-px ${complete ? 'bg-foreground/30' : 'bg-border'}`} />
+                  )}
+                  <span className={`relative z-10 mt-0.5 grid size-5 shrink-0 place-items-center rounded-full bg-background ${complete ? 'text-emerald-700' : active ? 'text-foreground' : 'text-muted-foreground/45'}`}>
+                    {complete ? <Check className="size-3.5" /> : active ? <Loader2 className="size-3.5 animate-spin" /> : <StepIcon className="size-3.5" />}
+                  </span>
+                  <div className={`min-w-0 pt-px transition-opacity ${active || complete ? 'opacity-100' : 'opacity-45'}`}>
+                    <p className="text-[12px] font-medium leading-5">{step.title}</p>
+                    {active && <p className="mt-0.5 max-w-xl text-[11px] leading-4 text-muted-foreground">{step.detail}</p>}
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+
+        <p className="mt-5 border-t border-border/70 pt-4 text-[10px] leading-4 text-muted-foreground">
+          This view remains active until the backend reports that every file in the batch is complete.
+        </p>
+      </div>
+    </div>
+  )
+}
+
 export function ChatInterface({
   batchId,
   documentName,
   status,
   errorMessage,
   result,
+  fileNames,
 }: ChatInterfaceProps) {
   const [messages, setMessages] = useState<Message[]>([])
   const [input, setInput] = useState('')
@@ -465,7 +626,9 @@ export function ChatInterface({
     <div className="flex min-h-0 flex-1 bg-background">
       <div className="flex min-w-0 flex-1 flex-col">
       <div ref={messagesContainerRef} className="min-h-0 flex-1 overflow-y-auto">
-        {isHistoryLoading ? (
+        {status === 'uploading' || status === 'processing' ? (
+          <ProcessingPipeline fileNames={fileNames} />
+        ) : isHistoryLoading ? (
           <div className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground">
             <Loader2 className="size-4 animate-spin" />
             Loading conversation…

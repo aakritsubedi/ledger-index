@@ -15,6 +15,13 @@ import { DocumentList, type Document } from '@/components/document-list'
 import type { BatchResult } from '@/components/account-details'
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:8000/api/v1'
+const WORKSPACE_STORAGE_KEY = 'ledger.batch-workspace.v1'
+
+interface StoredWorkspace {
+  version: 1
+  selectedDoc: string | null
+  documents: Array<Pick<Document, 'id' | 'name' | 'fileNames' | 'batchId'>>
+}
 
 function extractBatchId(payload: unknown): string | null {
   if (!payload || typeof payload !== 'object') return null
@@ -46,6 +53,7 @@ export default function Page() {
   const [documents, setDocuments] = useState<Document[]>([])
   const [selectedDoc, setSelectedDoc] = useState<string | null>(null)
   const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [storageReady, setStorageReady] = useState(false)
   const pollTimers = useRef<Record<string, number>>({})
 
   useEffect(() => () => {
@@ -122,6 +130,71 @@ export default function Page() {
       stopPolling(documentId)
     }
   }
+
+  useEffect(() => {
+    try {
+      const serialized = window.localStorage.getItem(WORKSPACE_STORAGE_KEY)
+      if (!serialized) return
+
+      const stored = JSON.parse(serialized) as Partial<StoredWorkspace>
+      if (!Array.isArray(stored.documents)) return
+
+      const restoredDocuments: Document[] = stored.documents
+        .filter(document => (
+          document
+          && typeof document.id === 'string'
+          && typeof document.name === 'string'
+          && typeof document.batchId === 'string'
+          && document.batchId.length > 0
+        ))
+        .map(document => ({
+          id: document.id,
+          name: document.name,
+          fileNames: Array.isArray(document.fileNames)
+            ? document.fileNames.filter(name => typeof name === 'string')
+            : undefined,
+          batchId: document.batchId,
+          status: 'processing',
+        }))
+
+      setDocuments(restoredDocuments)
+      setSelectedDoc(
+        typeof stored.selectedDoc === 'string'
+        && restoredDocuments.some(document => document.id === stored.selectedDoc)
+          ? stored.selectedDoc
+          : restoredDocuments[0]?.id ?? null
+      )
+      restoredDocuments.forEach(document => {
+        if (document.batchId) void pollBatchStatus(document.id, document.batchId)
+      })
+    } catch (storageError) {
+      console.error('Failed to restore saved batches:', storageError)
+    } finally {
+      setStorageReady(true)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!storageReady) return
+
+    const storedDocuments = documents
+      .filter(document => document.batchId)
+      .map(({ id, name, fileNames, batchId }) => ({ id, name, fileNames, batchId }))
+    const storedSelection = storedDocuments.some(document => document.id === selectedDoc)
+      ? selectedDoc
+      : null
+    const workspace: StoredWorkspace = {
+      version: 1,
+      selectedDoc: storedSelection,
+      documents: storedDocuments,
+    }
+
+    try {
+      window.localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(workspace))
+    } catch (storageError) {
+      console.error('Failed to save batches:', storageError)
+    }
+  }, [documents, selectedDoc, storageReady])
 
   const handleDocumentUpload = async (files: File[]) => {
     const documentId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
@@ -295,6 +368,7 @@ export default function Page() {
               status={selectedDocument.status || 'processing'}
               errorMessage={selectedDocument.error}
               result={selectedDocument.result}
+              fileNames={selectedDocument.fileNames || [selectedDocument.name]}
             />
           ) : (
             <div className="min-h-0 flex-1 overflow-y-auto">
