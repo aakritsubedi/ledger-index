@@ -79,3 +79,45 @@ Then create a document endpoint that allows users to upload PDFs, save them in a
 
 The background tasks are supposed to read the list of all pending documents and process them through the following steps.
 
+## Query a processed batch over WebSocket
+
+Connect to:
+
+```text
+ws://localhost:8000/api/v1/batches/{batch_id}/query
+```
+
+Send one or more query messages on the same connection:
+
+```json
+{"request_id":"optional-client-id","query":"How much did I spend on groceries in July 2026?"}
+```
+
+Plain-text WebSocket messages are also accepted when request correlation is not needed.
+
+The server sends `query.accepted`, `step.started`, and `step.completed` events for
+date identification, metadata lookup, knowledge retrieval, computation, and answer
+generation. The terminal event for a successful request is `answer`. Each event has
+the same `request_id`, allowing multiple requests to be correlated by the client.
+
+If language-model answer generation is unavailable, the server emits `step.failed`
+and still returns an `answer` generated from the deterministic computed totals.
+
+## API reference
+
+See [docs/api-reference.md](docs/api-reference.md) for the full endpoint and response catalog intended for frontend integration.
+
+## AI provider configuration
+
+Set `AI_PROVIDER` in your environment to choose the LLM backend:
+
+- `AI_PROVIDER=openrouter`
+  - Uses `OPENROUTER_API_KEY`
+  - Optionally set `OPENROUTER_MODEL` to force a specific OpenRouter model
+  - If `OPENROUTER_MODEL` is not set, the app searches OpenRouter free text models
+- `AI_PROVIDER=openai`
+  - Uses `OPENAI_API_KEY`
+  - Requires `OPENAI_MODEL`
+  - Skips the OpenRouter free-model lookup entirely and sends requests directly to the OpenAI API
+
+If `AI_PROVIDER` is omitted, the app defaults to `openrouter`.

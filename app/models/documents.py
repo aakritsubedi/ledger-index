@@ -2,6 +2,7 @@ import uuid
 import json
 from typing import Optional
 
+from app.core.indexer import normalize_transaction_date
 from app.core.profiler import BankProfile
 
 from app.db import get_db
@@ -100,9 +101,49 @@ def get_bank_profile(doc_id: str) -> Optional[BankProfile]:
     return BankProfile.model_validate_json(row["bank_profile_json"])
 
 
+def _with_ledger_balance_fallbacks(
+    metadata: dict, transactions: list[dict]
+) -> dict:
+    """Fill absent statement balances from the earliest/latest ledger rows."""
+    result = dict(metadata)
+
+    def is_provided(value: object) -> bool:
+        return value is not None and str(value).strip() != ""
+
+    needs_opening = not is_provided(result.get("opening_balance"))
+    needs_closing = not is_provided(result.get("closing_balance"))
+    if not needs_opening and not needs_closing:
+        return result
+
+    dated_balances = []
+    for position, transaction in enumerate(transactions):
+        running_balance = transaction.get("running_balance")
+        if not is_provided(running_balance):
+            continue
+        transaction_date = normalize_transaction_date(
+            transaction.get("transaction_date"),
+            bank_name=result.get("bank_name"),
+            statement_from=result.get("statement_from"),
+            statement_to=result.get("statement_to"),
+        )
+        if transaction_date:
+            dated_balances.append((transaction_date, position, running_balance))
+
+    if not dated_balances:
+        return result
+
+    dated_balances.sort(key=lambda item: (item[0], item[1]))
+    if needs_opening:
+        result["opening_balance"] = dated_balances[0][2]
+    if needs_closing:
+        result["closing_balance"] = dated_balances[-1][2]
+    return result
+
+
 def save_document_result(
     doc_id: str, metadata: dict, transactions: list[dict], weekly_index: dict
 ) -> None:
+    metadata = _with_ledger_balance_fallbacks(metadata, transactions)
     with get_db() as conn:
         cursor = conn.execute(
             """

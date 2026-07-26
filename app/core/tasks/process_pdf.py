@@ -11,7 +11,7 @@ from app.models.documents import (
 )
 from app.core.aggregator import build_batch_result
 from app.core.pdfs import to_markdown, write_markdown, cleanup_markdown, translate_to_universal_schema
-from app.core.indexer import group_by_week
+from app.core.indexer import group_by_week, normalize_transaction_date
 from app.core.profiler import generate_bank_profile
 
 # Ensure the local output directory exists
@@ -46,7 +46,10 @@ def process_pdf_batch(batch_id: str):
             )
 
             # 2. Profile the banking information
-            bank_profile = generate_bank_profile(full_markdown=markdown)
+            bank_profile = generate_bank_profile(
+                full_markdown=markdown,
+                source_filename=filename,
+            )
             save_bank_profile(doc_id, bank_profile)
             print(f"Saved bank profile for document {doc_id}")
 
@@ -61,6 +64,15 @@ def process_pdf_batch(batch_id: str):
                 clean_markdown=clean_markdown,
                 bank_profile=bank_profile
             )
+            for row in translated_schema:
+                normalized_date = normalize_transaction_date(
+                    row.get("transaction_date"),
+                    bank_name=bank_profile.bank_name,
+                    statement_from=bank_profile.statement_from,
+                    statement_to=bank_profile.statement_to,
+                )
+                if normalized_date:
+                    row["transaction_date"] = normalized_date
 
             # 5. Preparing PageIndex
             # 5a. Parse the raw dates: Date Normalization and group by date

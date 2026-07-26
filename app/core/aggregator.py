@@ -1,11 +1,10 @@
 import hashlib
 import re
 from collections import defaultdict
-from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from app.core.indexer import group_by_week
+from app.core.indexer import group_by_week, normalize_transaction_date
 
 
 _BALANCE_ROW = re.compile(r"^\s*(opening|closing)\s+balance\s*$", re.IGNORECASE)
@@ -40,11 +39,7 @@ def _money(value: Decimal) -> str:
 
 
 def _date(value: Any) -> str | None:
-    text = str(value or "").split(" ", 1)[0].strip()
-    try:
-        return datetime.strptime(text, "%Y-%m-%d").date().isoformat()
-    except ValueError:
-        return None
+    return normalize_transaction_date(value)
 
 
 def _mask_account_number(value: str | None) -> str | None:
@@ -77,8 +72,11 @@ def _transaction_key(transaction: dict) -> tuple[str, ...]:
 
 
 def summarize_transactions(transactions: list[dict]) -> dict:
-    inflow = sum((_decimal(row.get("amount_in")) for row in transactions), Decimal("0"))
-    outflow = sum((_decimal(row.get("amount_out")) for row in transactions), Decimal("0"))
+    # Some banks render debit amounts with a minus sign while others use an
+    # unsigned value in a dedicated debit column. Direction comes from the
+    # column, so totals must use magnitudes consistently.
+    inflow = sum((abs(_decimal(row.get("amount_in"))) for row in transactions), Decimal("0"))
+    outflow = sum((abs(_decimal(row.get("amount_out"))) for row in transactions), Decimal("0"))
     return {
         "total_inflow": _money(inflow),
         "total_outflow": _money(outflow),
@@ -116,7 +114,9 @@ def build_batch_result(batch_id: str, documents: list[dict], status: str) -> dic
         account_id = account_ids[identity]
         ordered = sorted(
             account_documents,
-            key=lambda item: (item.get("metadata") or {}).get("statement_from") or "9999-12-31",
+            key=lambda item: (
+                _date((item.get("metadata") or {}).get("statement_from")) or "9999-12-31"
+            ),
         )
         metadata = next((item.get("metadata") for item in ordered if item.get("metadata")), {}) or {}
         warnings = []
@@ -138,7 +138,7 @@ def build_batch_result(batch_id: str, documents: list[dict], status: str) -> dic
                     if _date(normalized_row.get("transaction_date")):
                         normalized_row["transaction_date"] = _date(normalized_row["transaction_date"])
                     transactions.append(normalized_row)
-        transactions.sort(key=lambda row: (_date(row.get("transaction_date")) or "", _normalized(row.get("description"))))
+        transactions.sort(key=lambda row: _date(row.get("transaction_date")) or "")
 
         dates = [date for row in transactions if (date := _date(row.get("transaction_date")))]
         statement_froms = [
@@ -149,16 +149,36 @@ def build_batch_result(batch_id: str, documents: list[dict], status: str) -> dic
         ]
         period_from = min(statement_froms or dates, default=None)
         period_to = max(statement_tos or dates, default=None)
-        opening_doc = min(
-            ordered,
-            key=lambda item: _date((item.get("metadata") or {}).get("statement_from")) or "9999-12-31",
+        explicit_opening_balance = next(
+            (
+                (item.get("metadata") or {}).get("opening_balance")
+                for item in ordered
+                if (item.get("metadata") or {}).get("opening_balance") not in (None, "")
+            ),
+            None,
         )
-        closing_doc = max(
-            ordered,
-            key=lambda item: _date((item.get("metadata") or {}).get("statement_to")) or "",
+        explicit_closing_balance = next(
+            (
+                (item.get("metadata") or {}).get("closing_balance")
+                for item in reversed(ordered)
+                if (item.get("metadata") or {}).get("closing_balance") not in (None, "")
+            ),
+            None,
         )
+        dated_balances = [
+            row
+            for row in transactions
+            if _date(row.get("transaction_date"))
+            and row.get("running_balance") not in (None, "")
+        ]
+        opening_balance = explicit_opening_balance
+        closing_balance = explicit_closing_balance
+        if opening_balance is None and dated_balances:
+            opening_balance = _money(_decimal(dated_balances[0]["running_balance"]))
+        if closing_balance is None and dated_balances:
+            closing_balance = _money(_decimal(dated_balances[-1]["running_balance"]))
         currency = str(metadata.get("currency") or "UNKNOWN").upper()
-        weekly_index = weekly_index(transactions)
+        account_weekly_index = weekly_index(transactions)
         totals = summarize_transactions(transactions)
         account = {
             "account_id": account_id,
@@ -167,17 +187,17 @@ def build_batch_result(batch_id: str, documents: list[dict], status: str) -> dic
             "bank_name": metadata.get("bank_name"),
             "currency": None if currency == "UNKNOWN" else currency,
             "statement_period": {"from": period_from, "to": period_to},
-            "opening_balance": (opening_doc.get("metadata") or {}).get("opening_balance"),
-            "closing_balance": (closing_doc.get("metadata") or {}).get("closing_balance"),
+            "opening_balance": opening_balance,
+            "closing_balance": closing_balance,
             **totals,
-            "covered_weeks": sorted(weekly_index),
+            "covered_weeks": sorted(account_weekly_index),
             "source_documents": [item["id"] for item in ordered],
             "warnings": warnings,
-            "weekly_index": weekly_index,
+            "weekly_index": account_weekly_index,
         }
         accounts.append(account)
         all_by_currency[currency].extend(transactions)
-        for week, week_data in weekly_index.items():
+        for week, week_data in account_weekly_index.items():
             global_weeks[week][account_id].extend(week_data["transactions"])
 
     combined_index = {}
