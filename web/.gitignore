@@ -1,0 +1,15 @@
+# Dependencies and Next.js output
+node_modules/
+.next/
+out/
+
+# Environment variables
+.env*.local
+
+# TypeScript
+*.tsbuildinfo
+next-env.d.ts
+
+# Deployment and OS files
+.vercel/
+.DS_Store
